@@ -3,7 +3,7 @@ tags:
   - memory
   - module
   - airlock
-last_updated: 2026-11-24
+last_updated: 2026-12-26
 related_files:
   - "src/useAirlock.ts"
   - "src/App.tsx"
@@ -25,3 +25,5 @@ related_files:
 - `src/styles.css`: tokens on :root (dark) and [data-theme=light]; .is-ext layout overrides
 
 Uses: [[scrubbing]], [[hybrid-ai]], [[cloud-services]]
+
+Each answer keeps the redaction it was sent with (`Timed.sent` in `src/useAirlock.ts`); results never use the current review's vault. See [[scrubbing]].
