@@ -14,7 +14,7 @@ import { chromium } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
 
 const url = process.argv[2] ?? 'http://localhost:5318';
-const out = new URL('../submission/screenshots/', import.meta.url).pathname;
+const out = process.env.OUT_DIR ? `${process.env.OUT_DIR}/` : new URL('../submission/screenshots/', import.meta.url).pathname;
 mkdirSync(out, { recursive: true });
 const executablePath = process.env.CHROME_PATH ?? '/home/djalil/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome';
 
@@ -113,9 +113,12 @@ await p.getByRole('button', { name: 'Close' }).click();
 await ctx.setOffline(true);
 await p.getByRole('button', { name: 'Back to review' }).click();
 const analyzeDisabled = await p.getByRole('button', { name: /Analyze in cloud/ }).isDisabled();
+// Edit the review after the answer: the old analysis must still be restored with its own vault.
+await p.locator('.items-card li label', { hasText: 'HOSTNAME_1' }).locator('input').click({ force: true });
 await p.getByRole('button', { name: /Quick triage/ }).click();
 await p.waitForSelector('.triage-card .source-badge');
 await p.screenshot({ path: out + '15-offline-triage-mocked.png' });
+const afterEditText = await p.locator('.analysis').innerText();
 await ctx.setOffline(false);
 
 // SDK probe: ONLY_ON_DEVICE when the browser has NO LanguageModel global.
@@ -155,6 +158,7 @@ console.log(
       triageBadge,
       analysisBadge,
       rehydratedContainsRealValues: ['Maya Okafor', 'pg-primary.payments.internal'].every((v) => rehydratedText.includes(v)),
+      analysisUnchangedAfterEditingReview: afterEditText === rehydratedText,
       analyzeDisabledOffline: analyzeDisabled,
       sdkProbe_ONLY_ON_DEVICE_without_LanguageModel: { ...probeResult, cloudRequestsMade: probeBodies.length },
     },

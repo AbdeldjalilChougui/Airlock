@@ -6,7 +6,7 @@ import { analyzeInCloud, nanoEntities, quickTriage, transcribeScreenshot } from 
 import { detect } from './lib/detectors';
 import { DEFAULT_POLICY, type Policy } from './lib/policy';
 import type { Analysis, Finding, InferenceSourceLabel, Kind, RedactionItem, Triage } from './lib/types';
-import { addLiteralFindings, buildItems, findLeaks, redact } from './lib/vault';
+import { addCopies, addLiteralFindings, buildItems, findLeaks, redact, type Redaction } from './lib/vault';
 
 export type Stage = 'input' | 'review' | 'result';
 
@@ -28,6 +28,10 @@ export interface Timed<T> {
   data: T;
   source: InferenceSourceLabel;
   ms: number;
+  /** What was sent for this answer. The review can change afterwards, so the answer keeps its own vault. */
+  sent: Redaction;
+  /** The items that were hidden in it. */
+  hidden: RedactionItem[];
 }
 
 export function useAirlock() {
@@ -82,7 +86,7 @@ export function useAirlock() {
   /** Recompute findings from rules + accepted extras, keeping user toggles. */
   const recompute = useCallback(
     (text: string, p: Policy, ex: typeof extras, prevItems: RedactionItem[]) => {
-      const base = detect(text, p);
+      const base = addCopies(text, detect(text, p));
       const all = addLiteralFindings(text, base, ex);
       setFindings(all);
       const next = buildItems(all, prevItems);
@@ -175,28 +179,29 @@ export function useAirlock() {
     setBusy('analyze');
     try {
       const r = await analyzeInCloud(redaction.text, redaction.vault);
-      setAnalysis({ data: r.data, source: r.source, ms: r.ms });
+      setAnalysis({ data: r.data, source: r.source, ms: r.ms, sent: redaction, hidden: items.filter((i) => i.enabled) });
+      setSavedId(null);
       setStage('result');
     } catch (e) {
       setError(shortError(e));
     } finally {
       setBusy(null);
     }
-  }, [redaction]);
+  }, [redaction, items]);
 
   const runTriage = useCallback(async () => {
     setError(null);
     setBusy('triage');
     try {
       const r = await quickTriage(redaction.text, redaction.vault);
-      setTriage({ data: r.data, source: r.source, ms: r.ms });
+      setTriage({ data: r.data, source: r.source, ms: r.ms, sent: redaction, hidden: items.filter((i) => i.enabled) });
       setStage('result');
     } catch (e) {
       setError(shortError(e));
     } finally {
       setBusy(null);
     }
-  }, [redaction]);
+  }, [redaction, items]);
 
   const save = useCallback(async () => {
     if (!analysis) return;
@@ -207,23 +212,23 @@ export function useAirlock() {
       const id = await saveIncident(
         {
           title: firstLine || 'Untitled incident',
-          redactedText: redaction.text,
+          redactedText: analysis.sent.text,
           analysis: analysis.data,
           source: analysis.source,
           severity: analysis.data.severity,
-          hiddenCount: items.filter((i) => i.enabled).length,
-          kinds: [...new Set(items.filter((i) => i.enabled).map((i) => i.kind))],
+          hiddenCount: analysis.hidden.length,
+          kinds: [...new Set(analysis.hidden.map((i) => i.kind))],
         },
-        redaction.vault,
+        analysis.sent.vault,
       );
-      sessionVaults.current.set(id, new Map(redaction.vault));
+      sessionVaults.current.set(id, new Map(analysis.sent.vault));
       setSavedId(id);
     } catch (e) {
       setError(shortError(e));
     } finally {
       setBusy(null);
     }
-  }, [analysis, redaction, items]);
+  }, [analysis]);
 
   const downloadModel = useCallback(async () => {
     setBusy('download');

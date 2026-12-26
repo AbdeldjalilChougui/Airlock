@@ -19,11 +19,17 @@ export function toMarkdown(a: Analysis): string {
     .join('\n\n');
 }
 
+const NO_VAULT = new Map<string, string>();
+
 export function ResultStage({ s }: { s: AirlockState }) {
   const [asSent, setAsSent] = useState(false);
   const [copied, setCopied] = useState(false);
-  const vault = s.redaction.vault;
-  const R = ({ text }: { text: string }) => <Rehydrated segments={rehydrateSegments(text, vault)} showPlaceholders={asSent} />;
+  // Each answer is restored with the vault of its own request, not with the current review.
+  const vault = s.analysis?.sent.vault ?? NO_VAULT;
+  const triageVault = s.triage?.sent.vault ?? NO_VAULT;
+  const R = ({ text, from = vault }: { text: string; from?: Map<string, string> }) => (
+    <Rehydrated segments={rehydrateSegments(text, from)} showPlaceholders={asSent} />
+  );
   const restoredCount = s.analysis
     ? rehydrateSegments(JSON.stringify(s.analysis.data), vault).filter((x) => x.placeholder).length
     : 0;
@@ -64,10 +70,10 @@ export function ResultStage({ s }: { s: AirlockState }) {
               <SeverityPill level={s.triage.data.severity} />
             </div>
             <p className="headline">
-              <R text={s.triage.data.headline} />
+              <R text={s.triage.data.headline} from={triageVault} />
             </p>
             <p className="next">
-              <strong>Next step:</strong> <R text={s.triage.data.nextStep} />
+              <strong>Next step:</strong> <R text={s.triage.data.nextStep} from={triageVault} />
             </p>
           </div>
           <SourceBadge source={s.triage.source} ms={s.triage.ms} mode="PREFER_ON_DEVICE" />
