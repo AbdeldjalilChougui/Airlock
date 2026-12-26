@@ -11,8 +11,8 @@ interface Rule {
   kind: Kind;
   re: RegExp;
   reason: string;
-  /** Capture group holding the sensitive part (default: whole match). */
-  group?: number;
+  /** Set when the sensitive part is a capture group: the first group that matched (default: whole match). */
+  group?: 1;
   /** Optional validator on the captured value. */
   check?: (v: string, full: string, text: string, start: number) => boolean;
   /** Higher wins when two findings overlap. */
@@ -136,14 +136,16 @@ function rules(policy: Policy): Rule[] {
     },
     {
       kind: 'PASSWORD',
-      re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]{3,})@/gi,
+      // The user name can be empty: redis://:password@host
+      re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:([^\s@/]{3,})@/gi,
       group: 1,
       reason: 'Password inside a connection string',
       priority: 85,
     },
     {
       kind: 'PASSWORD',
-      re: /\b(?:password|passwd|pwd|pass)["']?\s*[:=]\s*["']?([^\s"',;&}]{4,})/gi,
+      // Any name that ends in "password" (DB_PASSWORD, dbPassword). A quoted value runs to its closing quote.
+      re: /(?:password|passwd|passphrase|(?<![a-z0-9])(?:pwd|pass))(?:\\?["'])?\s*[:=]\s*(?:\\"((?:(?!\\")[^\n])+)\\"|"((?:\\.|[^"\\\n])+)"|'((?:\\.|[^'\\\n])+)'|["']?([^\s"',;&}]{4,}))/gi,
       group: 1,
       reason: 'Password assignment',
       check: (v) => !/^(?:\*+|x+|null|none|undefined|true|false|<[^>]*>|\$\{?[A-Z_]+\}?)$/i.test(v),
@@ -151,7 +153,8 @@ function rules(policy: Policy): Rule[] {
     },
     {
       kind: 'SECRET',
-      re: /\b(?:secret|token|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|bearer)["']?\s*[:=]?\s*["']?(?:Bearer\s+)?([A-Za-z0-9._~+/=-]{16,})/gi,
+      // "token abc…" needs the bare word; with ':' or '=' any name that ends in it counts (appSecret, X_API_KEY).
+      re: /(?:\b(?:secret|token|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|bearer)(?:\\?["'])?\s*[:=]?|(?:secret|token|api[_-]?key)(?:\\?["'])?\s*[:=])\s*(?:\\?["'])?(?:Bearer\s+)?([A-Za-z0-9._~+/=-]{16,})/gi,
       group: 1,
       reason: 'Secret/token assignment',
       check: (v) => /[0-9]/.test(v) && /[A-Za-z]/.test(v),
@@ -268,13 +271,12 @@ export function detect(text: string, policy: Policy = DEFAULT_POLICY): Finding[]
   for (const rule of rules(policy)) {
     const group = GROUP_OF[rule.kind];
     if (!policy[group as keyof Policy]) continue;
-    rule.re.lastIndex = 0;
-    for (const m of text.matchAll(rule.re)) {
-      const g = rule.group ?? 0;
+    // The "d" flag gives the position of each group, so a value that is also in the prefix is not confused with it.
+    for (const m of text.matchAll(new RegExp(rule.re, `${rule.re.flags}d`))) {
+      const g = rule.group ? m.findIndex((v, i) => i > 0 && v !== undefined) : 0;
       const value = m[g];
       if (!value) continue;
-      const offset = g === 0 ? 0 : m[0].indexOf(value);
-      const start = (m.index ?? 0) + offset;
+      const start = m.indices![g]![0];
       if (rule.check && !rule.check(value, text.slice(Math.max(0, start - 1), start + value.length), text, start)) continue;
       out.push({ start, end: start + value.length, value, kind: rule.kind, origin: 'rule', reason: rule.reason, priority: rule.priority });
     }
@@ -299,7 +301,7 @@ export function detect(text: string, policy: Policy = DEFAULT_POLICY): Finding[]
 }
 
 /** Find every literal occurrence of `value` (used for Nano and user-added terms). */
-export function findLiteral(text: string, value: string, ignoreCase = false): { start: number; end: number }[] {
+export function findLiteral(text: string, value: string, ignoreCase = false, wholeWord = true): { start: number; end: number }[] {
   const hits: { start: number; end: number }[] = [];
   if (!value) return hits;
   const hay = ignoreCase ? text.toLowerCase() : text;
@@ -312,7 +314,7 @@ export function findLiteral(text: string, value: string, ignoreCase = false): { 
     // Only whole-word matches when the term itself starts/ends with a word char.
     const okBefore = !(before && wordy.test(before) && wordy.test(value[0]));
     const okAfter = !(after && wordy.test(after) && wordy.test(value[value.length - 1]));
-    if (okBefore && okAfter) hits.push({ start: i, end: i + value.length });
+    if (!wholeWord || (okBefore && okAfter)) hits.push({ start: i, end: i + value.length });
     i = hay.indexOf(needle, i + value.length);
   }
   return hits;

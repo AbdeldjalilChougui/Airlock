@@ -49,6 +49,41 @@ describe('secret detectors', () => {
   });
 });
 
+describe('passwords in the forms people really write', () => {
+  const pw = (t: string) => detect(t).filter((f) => f.kind === 'PASSWORD').map((f) => f.value);
+
+  it.each([
+    ['dbPassword: hunter2horse', 'hunter2horse'],
+    ['MYSQL_ROOT_PASSWORD: "hunter2horse"', 'hunter2horse'],
+    ['DB_PASS=hunter2horse', 'hunter2horse'],
+    ['{"password":"ab,cd efgh"}', 'ab,cd efgh'],
+    ['password="correct horse battery"', 'correct horse battery'],
+    ["password='a;b&c1234'", 'a;b&c1234'],
+    ['{"password":"a\\"bcdef"}', 'a\\"bcdef'],
+    ['msg="{\\"password\\":\\"ab,cd ef\\"}"', 'ab,cd ef'],
+    ['redis://:hunter2horse@cache:6379/0', 'hunter2horse'],
+  ])('%s', (text, value) => {
+    expect(pw(text)).toEqual([value]);
+  });
+
+  it('does not match words that only contain "pass"', () => {
+    expect(pw('compass: north passed: true bypass=enabled OLDPWD=/home/app')).toEqual([]);
+  });
+
+  it('finds secrets with a prefixed name', () => {
+    const v = j('abcd1234', 'efgh5678ijkl');
+    expect(kinds(`appSecret: ${v}`)).toEqual([`SECRET:${v}`]);
+    expect(kinds(`STRIPE_API_KEY: "${v}"`)).toEqual([`SECRET:${v}`]);
+  });
+
+  it('marks the password and not an equal user name', () => {
+    const t = 'postgres://admin:admin@db.payments.internal/x';
+    const f = detect(t).find((x) => x.kind === 'PASSWORD');
+    expect(f?.start).toBe(t.indexOf(':admin') + 1);
+    expect(detect('user_id: user')[0]).toMatchObject({ start: 9, end: 13 });
+  });
+});
+
 describe('PII detectors', () => {
   it('finds emails but not example.com', () => {
     expect(kinds('a jane.doe@acme.io b test@example.com')).toEqual(['EMAIL:jane.doe@acme.io']);
