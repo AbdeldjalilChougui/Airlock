@@ -146,12 +146,13 @@ export class EgressBlockedError extends Error {
 
 /**
  * Run one generateContent call and record the real inference source.
- * `vault` enables the egress guard for any mode that might reach the cloud.
+ * `vault` enables the egress guard for any mode that might reach the cloud. `payload` is the user's
+ * part of the prompt, so that words in our own instructions do not count as leaks.
  */
 export async function infer<T>(
   feature: Feature,
   input: string | (string | Part)[],
-  opts: { json?: boolean; vault?: Map<string, string> } = {},
+  opts: { json?: boolean; vault?: Map<string, string>; payload?: string } = {},
 ): Promise<ModelResult<T>> {
   const { model, mode } = MODELS[feature];
   const textOut = typeof input === 'string' ? input : input.filter((p): p is string => typeof p === 'string').join('\n');
@@ -164,7 +165,7 @@ export async function infer<T>(
     throw new Error('On-device model not available in this browser');
   }
   if (mayLeaveDevice && opts.vault) {
-    const leaks = findLeaks(textOut, opts.vault);
+    const leaks = findLeaks(opts.payload ?? textOut, opts.vault);
     if (leaks.length) {
       ledger.add({ feature, mode, source: 'failed', ms: 0, charsOut: 0, note: 'Egress guard blocked request' });
       throw new EgressBlockedError(leaks);

@@ -1,4 +1,5 @@
 import { findLiteral } from './detectors';
+import { GROUP_OF } from './policy';
 import type { Finding, Kind, Origin, RedactionItem } from './types';
 
 /**
@@ -40,10 +41,38 @@ export function buildItems(findings: Finding[], previous: RedactionItem[] = []):
       origin: f.origin,
       reason: f.reason,
       count: 1,
-      enabled: prevEnabled.get(f.value) ?? true,
+      enabled: prevEnabled.get(f.canonical ?? f.value) ?? true,
     });
   }
   return [...byValue.values()];
+}
+
+/** Values shorter than this are too common to look for outside the place where they were found. */
+const MIN_COPY_LENGTH = 4;
+
+/**
+ * Where else does a hidden value appear? Ids, hosts and addresses count as whole words
+ * ("10.0.0.1" is not in "10.0.0.15"); a secret counts anywhere, also inside a longer word.
+ */
+function findCopies(text: string, value: string, kind: Kind) {
+  if (value.length < MIN_COPY_LENGTH) return [];
+  const wholeWord = ['identifiers', 'network', 'contact'].includes(GROUP_OF[kind]);
+  return findLiteral(text, value, false, wholeWord);
+}
+
+/** Hide every other copy of a value that a rule found, e.g. a password that is repeated in an error message. */
+export function addCopies(text: string, findings: Finding[]): Finding[] {
+  const out = [...findings];
+  const seen = new Set<string>();
+  for (const f of findings) {
+    if (seen.has(f.value)) continue;
+    seen.add(f.value);
+    for (const hit of findCopies(text, f.value, f.kind)) {
+      if (out.some((o) => hit.start < o.end && o.start < hit.end)) continue;
+      out.push({ ...f, ...hit });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /** Add literal occurrences of extra values (from Nano or the user) to findings. */
@@ -135,8 +164,11 @@ export function rehydrateDeep<T>(value: T, vault: Map<string, string>): T {
  */
 export function findLeaks(payload: string, vault: Map<string, string>): string[] {
   const leaks: string[] = [];
-  for (const real of vault.values()) {
-    if (real.length >= 4 && payload.includes(real)) leaks.push(real);
+  // A placeholder is not a leak, even when a hidden value is a word like "USER".
+  const text = payload.replace(PLACEHOLDER_RE, OPEN);
+  for (const [placeholder, real] of vault) {
+    const kind = placeholder.slice(1).replace(/_\d+.$/, '') as Kind;
+    if (findCopies(text, real, kind).length) leaks.push(real);
   }
   return leaks;
 }

@@ -58,7 +58,7 @@ const CLOUD_MAX_CHARS = 400_000;
 
 export async function analyzeInCloud(scrubbed: string, vault: Map<string, string>): Promise<ModelResult<Analysis>> {
   const body = scrubbed.length > CLOUD_MAX_CHARS ? focusExcerpt(scrubbed, CLOUD_MAX_CHARS) : scrubbed;
-  const r = await infer<Partial<Analysis>>('analyze', analysisPrompt(body), { vault });
+  const r = await infer<Partial<Analysis>>('analyze', analysisPrompt(body), { vault, payload: body });
   return { ...r, data: normalizeAnalysis(r.data) };
 }
 
@@ -66,6 +66,6 @@ export async function quickTriage(scrubbed: string, vault: Map<string, string>):
   // Sized for Nano: the interesting lines + the tail.
   const window = await deviceContextWindow();
   const excerpt = focusExcerpt(scrubbed, chunkBudgetChars(window, 1200));
-  const r = await infer<Partial<Triage>>('triage', triagePrompt(excerpt), { vault });
+  const r = await infer<Partial<Triage>>('triage', triagePrompt(excerpt), { vault, payload: excerpt });
   return { ...r, data: normalizeTriage(r.data) };
 }

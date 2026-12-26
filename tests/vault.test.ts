@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { detect } from '../src/lib/detectors';
 import { MESSY_LOG } from '../src/lib/samples';
 import {
-  addLiteralFindings, buildItems, findLeaks, makePlaceholder, maskPreview, redact, rehydrate, rehydrateDeep, rehydrateSegments,
+  addCopies, addLiteralFindings, buildItems, findLeaks, makePlaceholder, maskPreview, redact, rehydrate, rehydrateDeep, rehydrateSegments,
 } from '../src/lib/vault';
 
 const text = 'user ops@acme.io hit 10.0.0.5, then ops@acme.io retried from 10.0.0.6';
@@ -117,5 +117,42 @@ describe('user terms', () => {
     const r = redact(t, all, buildItems(all));
     expect(r.text).toBe('Project ⟦CUSTOM_1⟧: /srv/⟦CUSTOM_1⟧/.env and ⟦CUSTOM_1⟧ api');
     expect(r.vault.get('⟦CUSTOM_1⟧')).toBe('Bluefin');
+  });
+});
+
+describe('copies of a hidden value', () => {
+  const send = (t: string) => {
+    const f = addCopies(t, detect(t));
+    const r = redact(t, f, buildItems(f));
+    return { ...r, leaks: findLeaks(r.text, r.vault) };
+  };
+
+  it('hides a password that is repeated without its name', () => {
+    const r = send('login failed for hunter2horse, password=hunter2horse');
+    expect(r.text).toBe('login failed for ⟦PASSWORD_1⟧, password=⟦PASSWORD_1⟧');
+    expect(r.leaks).toEqual([]);
+  });
+
+  it('hides a secret inside a longer word', () => {
+    expect(send('password=hunter2horse file=/tmp/xhunter2horsex.txt').text).not.toContain('hunter2horse');
+  });
+
+  it('treats ids and addresses as whole words', () => {
+    const r = send('user_id: user from 10.0.0.1 and 10.0.0.15');
+    expect(r.text).toBe('user_id: ⟦USER_ID_1⟧ from ⟦IP_1⟧ and ⟦IP_2⟧');
+    expect(r.leaks).toEqual([]);
+  });
+
+  it('still reports a copy that was not hidden', () => {
+    const vault = new Map([['⟦PASSWORD_1⟧', 'hunter2horse'], ['⟦IP_1⟧', '10.0.0.1']]);
+    expect(findLeaks('xhunter2horsex', vault)).toEqual(['hunter2horse']);
+    expect(findLeaks('host 10.0.0.1:80', vault)).toEqual(['10.0.0.1']);
+  });
+
+  it('keeps the toggle of a term the user added', () => {
+    const t = 'then Bluefin';
+    const f = addLiteralFindings(t, [], [{ value: 'bluefin', kind: 'CUSTOM', origin: 'user', reason: '' }]);
+    const off = buildItems(f).map((i) => ({ ...i, enabled: false }));
+    expect(buildItems(f, off)[0].enabled).toBe(false);
   });
 });
